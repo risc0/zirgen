@@ -309,7 +309,6 @@ component PoseidonStoreOut(cycle: Reg, prev: PoseidonState) {
   nextState :=
     prev.hasState * StatePoseidonStoreState() +
     (1 -  prev.hasState) * outState;
-  extInv := NondetExtReg(ExtInv(prev.zcheck));
   PoseidonState(GetDef(prev), nextState, 0, 0, 0, prev.mode, prev.inner, MakeExt(0))
 }
 
@@ -445,7 +444,25 @@ component PoseidonPaging(cycle: Reg, mode: Val, prev: PoseidonState) {
   curMode := NondetReg(pageInfo.mode);
   modeSplit := OneHot<6>(curMode);
   isLoad := modeSplit.bits[0] + modeSplit.bits[1] + modeSplit.bits[2];
-  IsU24(curIdx);
+  // Each mode has its own range of valid indexes:
+  //   LoadNode / StoreNode: [1, 2^22), the internal nodes of the merkle tree
+  //   LoadPage / StorePage: [2^22, 2^23), the leaves (i.e. the pages)
+  //   LoadDone: exactly 2^23 (matches bufOutAddr of PoseidonPagingLoadDone)
+  //   StoreDone: exactly 0 (matches bufOutAddr of PoseidonPagingStoreDone)
+  // Within these ranges the memory touched by each index is disjoint from
+  // that of every other index, and none of the address computations below
+  // can wrap.  Without this, a node index used as a page (or vice versa)
+  // aliases memory owned by another index, which allows a word to be paged
+  // out more than once, breaking the memory argument.
+  isNode := modeSplit.bits[0] + modeSplit.bits[4];
+  isPage := modeSplit.bits[1] + modeSplit.bits[3];
+  isLoadDone := modeSplit.bits[2];
+  minIdx := isNode * 1 + isPage * 0x400000 + isLoadDone * 0x800000;
+  maxIdx := isNode * 0x3fffff + isPage * 0x7fffff + isLoadDone * 0x800000;
+  // Both differences are < 2^24 and maxIdx - minIdx < 2^22, so there is no
+  // wrap and this implies minIdx <= curIdx <= maxIdx
+  IsU24(curIdx - minIdx);
+  IsU24(maxIdx - curIdx);
   if (isLoad) {
     // curIdx > prevIdx
     IsU24(curIdx - (prevIdx + 1));
