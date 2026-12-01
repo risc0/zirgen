@@ -79,6 +79,14 @@ public:
 
   std::array<Val, kExtSize> doRead(Val addr);
   void doWrite(Val addr, std::array<Val, kExtSize> data);
+  // A write in two parts, for when the data is set nondeterministically.  The address of a
+  // write must always be constrained: the memory argument only checks that every element with
+  // a given address has the same data, so a write whose address is free leaves the address it
+  // should have written without any constraint on its value.  doWriteAddr must therefore
+  // never be called inside NONDET.  doWriteData may be, in which case the caller is
+  // responsible for constraining data().
+  void doWriteAddr(Val addr);
+  void doWriteData(std::array<Val, kExtSize> data);
   void doNOP();
 
   Val addr();

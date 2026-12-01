@@ -34,6 +34,18 @@ TEST(RECURSION, ArithAB) {
   });
 }
 
+// IS_ZERO of a zero and of a nonzero value, with the results used in further arithmetic: the
+// result is an element of the base field that later ops read with all 4 coordinates.
+TEST(RECURSION, IsZeroAB) {
+  doAB(HashType::SHA256, {{0, 5}}, [&](Buffer out, ReadIopVal iop) {
+    Val a = iop.readBaseVals(1)[0];
+    Val b = iop.readBaseVals(1)[0];
+    Val za = isz(a);
+    Val zb = isz(b);
+    out[0] = 3 * za + 5 * zb + za * b + inv(b + zb);
+  });
+}
+
 TEST(RECURSION, IopAB) {
   doAB(HashType::SHA256, {{1, 2, 300000, 4, 5, 6, 7, 8, 9, 10}}, [&](Buffer out, ReadIopVal iop) {
     auto vals = iop.readBaseVals(2);
