@@ -27,8 +27,35 @@ using namespace zirgen::Zll;
 
 namespace zirgen::snark {
 
+std::vector<std::string> iop_signals(func::FuncOp func, const std::vector<uint32_t>& iop) {
+  std::vector<std::string> signals;
+  size_t idx = 0;
+  func.front().walk([&](Iop::ReadOp op) {
+    if (auto type = dyn_cast<ValType>(op.getOuts()[0].getType())) {
+      for (size_t i = 0; i < op.getOuts().size(); i++) {
+        uint32_t demont = uint64_t(iop[idx++]) * kBabyBearFromMontgomery % kBabyBearP;
+        signals.push_back(std::to_string(demont));
+      }
+    } else {
+      for (size_t i = 0; i < op.getOuts().size(); i++) {
+        Digest d = *reinterpret_cast<const Digest*>(iop.data() + idx);
+        idx += 8;
+        P254 out(d);
+        signals.push_back(out.toString());
+      }
+    }
+  });
+  return signals;
+}
+
 std::vector<uint64_t>
 run_circom(func::FuncOp func, const std::vector<uint32_t>& iop, const std::string& tmp_path) {
+  return run_circom_signals(func, iop_signals(func, iop), tmp_path);
+}
+
+std::vector<uint64_t> run_circom_signals(func::FuncOp func,
+                                         const std::vector<std::string>& signals,
+                                         const std::string& tmp_path) {
   // Write the circom file
   std::ofstream circom_writer;
   circom_writer.exceptions(std::ofstream::failbit | std::ofstream::badbit);
@@ -43,22 +70,9 @@ run_circom(func::FuncOp func, const std::vector<uint32_t>& iop, const std::strin
   json_writer.open(tmp_path + "/input.json");
   json_writer << "{\n";
   json_writer << "  \"iop\": [\n";
-  size_t idx = 0;
-  func.front().walk([&](Iop::ReadOp op) {
-    if (auto type = dyn_cast<ValType>(op.getOuts()[0].getType())) {
-      for (size_t i = 0; i < op.getOuts().size(); i++) {
-        uint32_t demont = uint64_t(iop[idx++]) * kBabyBearFromMontgomery % kBabyBearP;
-        json_writer << "  \"" << demont << '"' << (idx == iop.size() ? ' ' : ',');
-      }
-    } else {
-      for (size_t i = 0; i < op.getOuts().size(); i++) {
-        Digest d = *reinterpret_cast<const Digest*>(iop.data() + idx);
-        idx += 8;
-        P254 out(d);
-        json_writer << "  \"" << out.toString() << '"' << (idx == iop.size() ? ' ' : ',');
-      }
-    }
-  });
+  for (size_t i = 0; i < signals.size(); i++) {
+    json_writer << "  \"" << signals[i] << '"' << (i + 1 == signals.size() ? ' ' : ',');
+  }
   json_writer << "  ]\n";
   json_writer << "}\n";
   json_writer.close();

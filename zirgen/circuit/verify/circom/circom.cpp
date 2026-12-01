@@ -36,6 +36,7 @@ void CircomGenerator::emit(mlir::func::FuncOp func, bool encodeOutput) {
   emitHeader();
   // Output the iop input signal
   outs << "  signal input iop[" << iopSize << "];\n";
+  emitReadChecks(block);
   // Check if the function has an output buffer, and if so add it
   size_t outSize = 0;
   if (auto btype = dyn_cast<BufferType>(block.getArgument(0).getType())) {
@@ -132,6 +133,49 @@ void CircomGenerator::emit(mlir::func::FuncOp func, bool encodeOutput) {
     outs << "  final_iop <== " << curIop << ";\n";
   }
   emitFooter();
+}
+
+void CircomGenerator::emitReadChecks(Block& block) {
+  // The iop signals are inputs to the circuit, so they are arbitrary elements of the
+  // SNARK's field unless we constrain them.  The range analysis treats every field
+  // element read from the IOP as canonical, i.e. less than P (Iop::ReadOp::updateRanges),
+  // so no normalize is added before such a value is hashed, and hash_impl packs 8
+  // elements into one input of the permutation in base P.  Without a range check that
+  // packing is not injective: for example the adjacent pair (0, P - 1) packs to the
+  // same value as (P * (P - 1 - x), x) for any x, which would let a prover open a
+  // Merkle leaf to values other than the ones committed to.  Digests are full field
+  // elements, so there is nothing to check for them.
+  //
+  // The checks are emitted as a single block here, rather than at each read, and
+  // consecutive reads of field elements are checked by one component.  The inputs are
+  // connected one per line rather than with a loop, because the scripts that split up
+  // the C++ witness generator circom makes for this circuit (risc0's groth16_proof)
+  // expect the body of the main template to be straight-line code.
+  size_t offset = 0;
+  size_t runStart = 0;
+  size_t runCount = 0;
+  auto flush = [&]() {
+    if (runCount != 0) {
+      outs << "  component iop_vals_" << runStart << " = valid_baby_bears(" << runCount << ");\n";
+      for (size_t i = 0; i < runCount; i++) {
+        outs << "  iop_vals_" << runStart << ".in[" << i << "] <== iop[" << runStart + i << "];\n";
+      }
+    }
+    runCount = 0;
+  };
+  block.walk([&](Iop::ReadOp op) {
+    size_t count = op.getOuts().size();
+    if (count != 0 && isa<ValType>(op.getOuts()[0].getType())) {
+      if (runCount == 0) {
+        runStart = offset;
+      }
+      runCount += count;
+    } else {
+      flush();
+    }
+    offset += count;
+  });
+  flush();
 }
 
 void CircomGenerator::emitHeader() {

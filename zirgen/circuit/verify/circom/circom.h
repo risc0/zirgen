@@ -27,6 +27,7 @@ public:
   void emit(mlir::func::FuncOp func, bool encodeOutput);
 
 private:
+  void emitReadChecks(mlir::Block& block);
   void emitHeader();
   void emitFooter();
   void emit(Zll::ConstOp op);

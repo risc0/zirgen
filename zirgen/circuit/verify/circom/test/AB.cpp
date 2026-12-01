@@ -97,4 +97,34 @@ TEST(SNARK, HashEncode) {
   });
 }
 
+// A field element read from the proof must be canonical, i.e. less than P.  hash packs 8
+// elements into each input of the permutation in base P, so the readings (0, P - 1) and
+// (P * (P - 1 - x), x) have the same digest for any x, and so give the same transcript.  If
+// both were accepted, a prover could commit to the first and later open the second.
+TEST(SNARK, NonCanonicalRead) {
+  const uint64_t P = kBabyBearP;
+  const uint64_t x = 5;
+  std::vector<uint32_t> iop;
+  push_fp(iop, 0);
+  push_fp(iop, P - 1);
+  auto func = [&](Buffer out, ReadIopVal iop) {
+    auto vals = iop.readBaseVals(2);
+    iop.commit(hash(vals));
+    out[0] = vals[1];
+    out[1] = iop.rngBaseVal();
+  };
+  // The colliding reading described above.
+  doReject(
+      2,
+      iop,
+      [&](std::vector<std::string>& signals) {
+        signals[0] = std::to_string(P * (P - 1 - x));
+        signals[1] = std::to_string(x);
+      },
+      func);
+  // The smallest value that is out of range.
+  doReject(
+      2, iop, [&](std::vector<std::string>& signals) { signals[0] = std::to_string(P); }, func);
+}
+
 } // namespace zirgen::snark
