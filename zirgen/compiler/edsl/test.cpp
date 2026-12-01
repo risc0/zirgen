@@ -17,15 +17,28 @@
 using namespace zirgen;
 
 int main() {
+  // inNondet must be true exactly inside NONDET, however deeply nested.
+  bool nondetOk = true;
   Module module;
-  module.addFunc<2>("test_func", {cbuf(2), mbuf(3)}, [](Buffer in, Buffer regs) {
+  module.addFunc<2>("test_func", {cbuf(2), mbuf(3)}, [&](Buffer in, Buffer regs) {
     // clang-format off
     Val x = 1 / in[1];
+    nondetOk &= !inNondet();
     NONDET {
       regs[2] = 13;
+      nondetOk &= inNondet();
+      IF(x - 7) {
+        nondetOk &= inNondet();
+      }
     }
+    nondetOk &= !inNondet();
     IF(x - 7) {
       regs[1] = 7;
+      nondetOk &= !inNondet();
+      NONDET {
+        nondetOk &= inNondet();
+      }
+      nondetOk &= !inNondet();
     }
     Val a = 3;
     Val c = -a;
@@ -35,4 +48,9 @@ int main() {
   });
   module.optimize();
   module.dump();
+  if (!nondetOk) {
+    llvm::errs() << "inNondet returned the wrong answer\n";
+    return 1;
+  }
+  return 0;
 }

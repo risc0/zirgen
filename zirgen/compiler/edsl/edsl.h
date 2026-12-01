@@ -288,6 +288,11 @@ public:
   operator bool() { return true; }
 };
 
+// True if the code being built is inside a NONDET block (at any depth).  What is set there is
+// not constrained, so components can use this to refuse to be used where a constraint is
+// required for soundness.
+bool inNondet();
+
 void beginBack(size_t dist, bool unchecked = false);
 void endBack();
 

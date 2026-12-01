@@ -87,19 +87,38 @@ WomHeaderImpl::WomHeaderImpl()
 
 WomRegImpl::WomRegImpl() : elem(CompContext::allocateFromPool<impl::WomAlloc>("wom")->elem) {}
 
+// The address of a memory element must be constrained (see doWriteAddr in wom.h), so refuse to
+// set one inside NONDET.  This fails when the circuit is built.
+static void requireConstrained(const char* what) {
+  if (inNondet()) {
+    throw std::runtime_error(std::string("WomReg::") + what + " called inside NONDET");
+  }
+}
+
 std::array<Val, kExtSize> WomRegImpl::doRead(Val addr) {
+  requireConstrained("doRead");
   NONDET { elem->setData(doExtern("womRead", "", kExtSize, {addr})); }
   elem->addr->set(addr);
   return elem->dataVals();
 }
 
 void WomRegImpl::doWrite(Val addr, std::array<Val, kExtSize> data) {
+  doWriteAddr(addr);
+  doWriteData(data);
+}
+
+void WomRegImpl::doWriteAddr(Val addr) {
+  requireConstrained("doWriteAddr");
   elem->addr->set(addr);
+}
+
+void WomRegImpl::doWriteData(std::array<Val, kExtSize> data) {
   elem->setData(data);
   NONDET { doExtern("womWrite", "", 0, elem->toVals()); }
 }
 
 void WomRegImpl::doNOP() {
+  requireConstrained("doNOP");
   elem->setNOP();
 }
 

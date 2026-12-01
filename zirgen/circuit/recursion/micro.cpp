@@ -26,34 +26,40 @@ void MicroOpImpl::set(MicroInst inst, Val writeAddr, Reg extraPrev, size_t extra
   operands[2] = inst->operands[2]->get();
   operands[3] = 0;
 
+  // Every micro op writes its result to writeAddr.  The address is constrained here, once,
+  // for all of them, and never inside NONDET: the ops below whose data is nondeterministic
+  // (INV, IS_ZERO and READ_IOP_BODY) used to set the address inside NONDET as well, which
+  // left it unconstrained, so that the value at writeAddr was whatever later reads claimed.
+  out->doWriteAddr(writeAddr);
+
   IF(decode->at(size_t(MicroOpcode::CONST))) {
     XLOG("%u> CONST: %e", writeAddr, operands);
     in0->doNOP();
     in1->doNOP();
-    out->doWrite(writeAddr, operands);
+    out->doWriteData(operands);
   }
   IF(decode->at(size_t(MicroOpcode::ADD))) {
     FpExt a = in0->doRead(operands[0]);
     FpExt b = in1->doRead(operands[1]);
-    out->doWrite(writeAddr, (a + b).getElems());
+    out->doWriteData((a + b).getElems());
     XLOG("%u> ADD: %e + %e -> %e", writeAddr, a.getElems(), b.getElems(), out->data());
   }
   IF(decode->at(size_t(MicroOpcode::SUB))) {
     FpExt a = in0->doRead(operands[0]);
     FpExt b = in1->doRead(operands[1]);
-    out->doWrite(writeAddr, (a - b).getElems());
+    out->doWriteData((a - b).getElems());
     XLOG("%u> SUB: %e - %e -> %e", writeAddr, a.getElems(), b.getElems(), out->data());
   }
   IF(decode->at(size_t(MicroOpcode::MUL))) {
     FpExt a = in0->doRead(operands[0]);
     FpExt b = in1->doRead(operands[1]);
-    out->doWrite(writeAddr, (a * b).getElems());
+    out->doWriteData((a * b).getElems());
     XLOG("%u> MUL: %e * %e -> %e", writeAddr, a.getElems(), b.getElems(), out->data());
   }
   IF(decode->at(size_t(MicroOpcode::INV)) * operands[1]) {
     FpExt a = in0->doRead(operands[0]);
     in1->doNOP();
-    NONDET { out->doWrite(writeAddr, inv(a).getElems()); }
+    NONDET { out->doWriteData(inv(a).getElems()); }
     XLOG("INV: %e -> %e", a.getElems(), out->data());
     eq(FpExt(Val(1)), FpExt(in0->data()) * FpExt(out->data()));
   }
@@ -61,24 +67,23 @@ void MicroOpImpl::set(MicroInst inst, Val writeAddr, Reg extraPrev, size_t extra
     in0->doRead(operands[0]);
     in1->doNOP();
     Val input = in0->data()[0];
-    NONDET {
-      extra->set(inv(input));
-      out->doWrite(writeAddr, {1 - extra * input, 0, 0, 0});
-    }
+    // Guess the inverse of the input (or anything at all, if the input is zero)
+    NONDET { extra->set(inv(input)); }
     Val maybeInv = extra;
+    // The result is written deterministically from that guess, as an element of the base
+    // field: 1 - maybeInv * input is 1 if the input is zero, whatever the guess.
+    out->doWriteData({1 - maybeInv * input, 0, 0, 0});
     Val isZero = out->data()[0];
-    // isZero is a bit
-    eqz(isZero * (1 - isZero));
-    // If it's nonzero, input has an inverse
-    eq(maybeInv * input, 1 - isZero);
-    // Either isZero is false, or input is zero
+    // Either isZero is zero, or input is zero.  If the input is nonzero, this forces
+    // maybeInv * input = 1, so the guess was the inverse and isZero is 0.  Together with
+    // the case above, isZero is always a bit.
     eqz(isZero * input);
     XLOG("%u> IS_ZERO: %e -> %e", writeAddr, in0->data(), out->data());
   }
   IF(decode->at(size_t(MicroOpcode::EQ))) {
     FpExt a = in0->doRead(operands[0]);
     FpExt b = in1->doRead(operands[1]);
-    out->doWrite(writeAddr, (a - b).getElems());
+    out->doWriteData((a - b).getElems());
     XLOG("%u> EQ: %e == %e", writeAddr, a.getElems(), b.getElems());
     eq(FpExt(Val(0)), FpExt(out->data()));
   }
@@ -86,7 +91,7 @@ void MicroOpImpl::set(MicroInst inst, Val writeAddr, Reg extraPrev, size_t extra
     XLOG("%u> READ_IOP_HEADER: %u %u", writeAddr, operands[0], operands[1]);
     in0->doNOP();
     in1->doNOP();
-    out->doWrite(writeAddr, {0, 0, 0, 0});
+    out->doWriteData({0, 0, 0, 0});
     NONDET { auto vals = doExtern("readIOPHeader", "", 0, {operands[0], operands[1]}); }
   }
   IF(decode->at(size_t(MicroOpcode::READ_IOP_BODY))) {
@@ -98,7 +103,7 @@ void MicroOpImpl::set(MicroInst inst, Val writeAddr, Reg extraPrev, size_t extra
       for (size_t i = 0; i < asArr.size(); i++) {
         asArr[i] = vals[i];
       }
-      out->doWrite(writeAddr, asArr);
+      out->doWriteData(asArr);
     }
     XLOG("%u> READ_IOP_BODY: %u %u -> %e", writeAddr, operands[0], operands[1], out->data());
     eqz(operands[0] * out->data()[1]);
@@ -122,12 +127,12 @@ void MicroOpImpl::set(MicroInst inst, Val writeAddr, Reg extraPrev, size_t extra
     val = val * (1 << 16) + in1->data()[0];
     XLOG("  val = %u", val);
     extra->set(val);
-    out->doWrite(writeAddr, {val, 0, 0, 0});
+    out->doWriteData({val, 0, 0, 0});
   }
   IF(decode->at(size_t(MicroOpcode::SELECT))) {
     in0->doRead(operands[0]);
     in1->doRead(operands[1] + operands[2] * in0->data()[0]);
-    out->doWrite(writeAddr, in1->data());
+    out->doWriteData(in1->data());
     XLOG("%u> SELECT, idx = %u, start = %u, step = %u, idx = %u, writing %e to %u",
          writeAddr,
          operands[0],
@@ -145,7 +150,7 @@ void MicroOpImpl::set(MicroInst inst, Val writeAddr, Reg extraPrev, size_t extra
               operands[1] * (1 - operands[2]) * in0->data()[2] +
               (1 - operands[1]) * operands[2] * in0->data()[1] +
               (1 - operands[1]) * (1 - operands[2]) * in0->data()[0];
-    out->doWrite(writeAddr, {val, 0, 0, 0});
+    out->doWriteData({val, 0, 0, 0});
   }
 }
 

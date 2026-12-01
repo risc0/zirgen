@@ -591,6 +591,21 @@ NondetGuard::~NondetGuard() {
   curModule->popIP();
 }
 
+bool inNondet() {
+  assert(curModule);
+  for (Block* block = getBuilder().getInsertionBlock(); block != nullptr;) {
+    Operation* parent = block->getParentOp();
+    if (parent == nullptr) {
+      break;
+    }
+    if (isa<NondetOp>(parent)) {
+      return true;
+    }
+    block = parent->getBlock();
+  }
+  return false;
+}
+
 IfGuard::IfGuard(Val cond, SourceLoc loc) {
   assert(curModule);
   Block* innerBlock = new Block();
