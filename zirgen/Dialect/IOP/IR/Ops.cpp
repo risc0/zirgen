@@ -23,6 +23,8 @@ namespace zirgen::Iop {
 #define SET(x, y) set(ranges, x, y)
 
 bool ReadOp::updateRanges(mlir::DenseMap<mlir::Value, BigIntRange>& ranges) {
+  // NOTE: A backend whose native field is larger than Baby Bear must enforce this range
+  // on what it reads, since nothing downstream will (see CircomGenerator::emitReadChecks).
   for (mlir::Value v : getOuts()) {
     if (mlir::isa<Zll::ValType>(v.getType())) {
       SET(v, BigIntRange::rangeP());

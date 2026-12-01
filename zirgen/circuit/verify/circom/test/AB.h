@@ -83,4 +83,37 @@ void doAB(size_t outSize, const std::vector<uint32_t>& input, Func userFunc) {
   }
 }
 
+// Checks that the circom code for userFunc accepts the signals an honest prover would supply
+// for input, and rejects them (fails to generate a witness) once tamper has modified them.
+template <typename Tamper, typename Func>
+void doReject(size_t outSize, const std::vector<uint32_t>& input, Tamper tamper, Func userFunc) {
+  if (system("which circom") != 0 || system("which snarkjs") != 0) {
+    return;
+  }
+  std::array<ArgumentInfo, 2> argTypes;
+  argTypes[0] = gbuf(outSize);
+  argTypes[1] = ioparg();
+  Module module;
+  module.addFunc<2>("test", std::move(argTypes), userFunc);
+  module.optimize();
+
+  mlir::PassManager pm(module.getCtx());
+  mlir::OpPassManager& opm = pm.nest<mlir::func::FuncOp>();
+  opm.addPass(Zll::createInlineFpExtPass());
+  opm.addPass(Zll::createAddReductionsPass());
+  if (failed(pm.run(module.getModule()))) {
+    throw std::runtime_error("Failed to apply basic optimization passes");
+  }
+  auto func = module.getModule().lookupSymbol<mlir::func::FuncOp>("test");
+
+  std::string tmpdir = std::getenv("TEST_TMPDIR");
+  std::vector<std::string> signals = iop_signals(func, input);
+  auto honest = run_circom_signals(func, signals, tmpdir);
+  for (size_t i = 0; i < honest.size(); i++) {
+    llvm::errs() << "out[" << i << "] = " << honest[i] << "\n";
+  }
+  tamper(signals);
+  EXPECT_THROW(run_circom_signals(func, signals, tmpdir), std::runtime_error);
+}
+
 } // namespace zirgen::snark

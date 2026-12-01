@@ -14,6 +14,7 @@
 
 #pragma once
 
+#include <string>
 #include <vector>
 
 #include "zirgen/Dialect/Zll/IR/IR.h"
@@ -23,5 +24,15 @@ namespace zirgen::snark {
 // THIS CODE IS FOR TESTING ONLY AND RUNS 'system'!!!
 std::vector<uint64_t>
 run_circom(mlir::func::FuncOp func, const std::vector<uint32_t>& iop, const std::string& tmp_path);
+
+// The values of the `iop` input signals that run_circom gives the circuit for a given IOP, as
+// decimal strings, one per signal.
+std::vector<std::string> iop_signals(mlir::func::FuncOp func, const std::vector<uint32_t>& iop);
+
+// As run_circom, but with the `iop` input signals given directly, so that a test can supply
+// values that an honest prover would not.  Throws if the witness cannot be generated.
+std::vector<uint64_t> run_circom_signals(mlir::func::FuncOp func,
+                                         const std::vector<std::string>& signals,
+                                         const std::string& tmp_path);
 
 } // namespace zirgen::snark
