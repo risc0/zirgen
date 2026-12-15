@@ -14,11 +14,17 @@ What to run depends on what changed:
 | Groth16 wrapper (`zirgen/circuit/verify/circom`) | B |
 | Poseidon254 hash | C, then B |
 
-Any change to the control root also changes `ControlID.sol` in risc0-ethereum (B5).
+Any change to the control root also changes `ControlID.sol` in risc0-ethereum (B5). An rv32im
+or recursion program change alone needs no new trusted setup: run A, then B5 and B6. If several
+circuits change, go in this order: A, D, then all of B, once.
 
-**Prerequisites:** `bazelisk`, `clang-format` (without it the generated C++ is unformatted and
-the diffs are huge), Docker, Foundry's `forge` on `PATH`, and for the CUDA prover the CUDA
+**Prerequisites:** `bazelisk`, Docker, Foundry's `forge` on `PATH`, and for the CUDA prover the CUDA
 toolkit with `nvcc` on `PATH`. Part B needs about 30 GB of disk and 64 GB of RAM.
+
+The bootstrap formats the generated C++ only if `clang-format` is on `PATH`. The kernels
+committed in risc0 are unformatted, so keep it off `PATH`, or every kernel is reformatted in the
+same diff. Before applying a circuit change, run the `cargo bootstrap` commands below with
+`--check` to confirm that the generator reproduces what is committed.
 
 ## A. rv32im circuit and recursion programs
 
@@ -51,8 +57,11 @@ Gotchas:
 ## B. Groth16 circuit and trusted setup
 
 1. Regenerate the circuit: `cargo bootstrap -- verify --output ../risc0/`. Delete the copy it
-   leaves at `risc0/groth16/src/seal_format.rs` (the real one is in `src/prove/`). The circom
-   generator is nondeterministic, so expect a large `stark_verify.circom` diff.
+   leaves at `risc0/groth16/src/seal_format.rs` (the real one is in `src/prove/`). Diff
+   `stark_verify.circom` against the committed one: the generator's output was reproducible for
+   3.2, so a change to the generator alone should show only its own lines. The main template must
+   stay straight-line code, because the prover image's scripts that split up the witness generator
+   cannot cut loops. Update the hashes in risc0's `.github/scripts/circom_stable.sh`.
 2. Before a ceremony, check that an honest witness satisfies the new circuit. Run anything
    that proves Groth16 with `RISC0_WORK_DIR` set, which leaves an `input.json` there, then run
    the witness generator stage of `groth16_proof/docker/prover.Dockerfile` (`--target witgen`)
@@ -92,13 +101,21 @@ which risc0 copies to `groth16_proof/groth16/risc0.circom`. Update the known-ans
 
 1. Test in zirgen: `bazelisk test //zirgen/circuit/recursion/... //zirgen/circuit/verify/... //zirgen/circuit/predicates/...`.
 2. Check the cycle budget. Every recursion program must fit in `2^18 - 1024` rows, and
-   `join_povw` is at the limit, so a new constraint must cost almost nothing in the verifier.
+   `join_povw` is 6 rows under the limit as of 3.2, so a new constraint must cost almost nothing
+   in the verifier. A constraint under a selector is paid for once per selector: hoist what every
+   opcode case repeats, and drop what other constraints imply.
    Measure with `bazelisk build //zirgen/circuit/predicates:gen_predicates`; a program's rows
    are its `.zkr` size in bytes divided by 92.
-3. Regenerate: `cargo bootstrap -- recursion --output ../risc0/`. It does not copy the
-   hand-maintained `recursion-sys/kernels/cuda/eval_check.cuh`; update its `poly_mix[N]` if
-   `NUM_POLY_MIX_POWERS` in the regenerated `info.rs` changed.
+3. Regenerate: `cargo bootstrap -- recursion --output ../risc0/`. It exits 1
+   after installing the files, because its final `cargo fmt` cannot parse risc0's workspace; look
+   for `ERROR` in the output instead. It does not copy the hand-maintained
+   `recursion-sys/kernels/cuda/eval_check.cuh`; if `NUM_POLY_MIX_POWERS` in the regenerated
+   `info.rs` changed, update `poly_mix[N]` there and in `ffi_supra.cu` beside it.
 4. Continue with A from step 2, then B.
+
+Nothing set inside `NONDET` becomes a constraint, including what a helper called there sets.
+`WomReg` refuses to set an address inside `NONDET`; give any new component that soundness depends
+on the same `inNondet()` check.
 
 ## E. The CUDA Groth16 component
 
